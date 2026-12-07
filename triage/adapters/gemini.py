@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 
+from ..core.messages import build_user_content
 from ..core.types import Handoff, RunResult
 
 DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -41,7 +42,10 @@ class GeminiAdapter:
         t0 = time.perf_counter()
         resp = client.chat.completions.create(
             model=model,
-            messages=[{"role": "user", "content": handoff.intent}],
+            messages=[{
+                "role": "user",
+                "content": build_user_content(handoff.intent, handoff.images),
+            }],
         )
         latency = int((time.perf_counter() - t0) * 1000)
 

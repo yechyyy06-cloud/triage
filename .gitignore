@@ -25,3 +25,5 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+
+test-image.png

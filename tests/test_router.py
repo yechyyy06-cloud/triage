@@ -35,6 +35,46 @@ def test_explicit_kind_wins():
     assert classify(Task(prompt="x", kind="repo_refactor")) == "repo_refactor"
 
 
+def test_build_user_content_plain():
+    """没有图片时返回纯字符串——最省事，也兼容不支持多模态的模型。"""
+    from triage.core.messages import build_user_content
+
+    assert build_user_content("你好") == "你好"
+    assert build_user_content("你好", []) == "你好"
+
+
+def test_build_user_content_with_images():
+    """有图片时返回内容块列表，图片走 image_url。"""
+    from triage.core.messages import build_user_content
+
+    img = "data:image/png;base64,AAAA"
+    content = build_user_content("这是什么", [img])
+    assert isinstance(content, list)
+    assert content[0] == {"type": "text", "text": "这是什么"}
+    assert content[1]["type"] == "image_url"
+    assert content[1]["image_url"]["url"] == img
+
+
+def test_image_limits():
+    """图片数量和体积要有上限，别等请求发出去被服务端打回。"""
+    from triage.core.messages import MAX_IMAGES, ImageTooLarge, check_images
+
+    check_images([])  # 空列表不报错
+    check_images(["data:image/png;base64,AA"] * MAX_IMAGES)
+
+    try:
+        check_images(["x"] * (MAX_IMAGES + 1))
+        raise AssertionError("超过数量上限应该报错")
+    except ImageTooLarge:
+        pass
+
+    try:
+        check_images(["x" * (13 * 1024 * 1024)])
+        raise AssertionError("超过体积上限应该报错")
+    except ImageTooLarge:
+        pass
+
+
 def test_sensitive_beats_everything():
     """敏感任务必须只走本地，不能被 .pdf 这类特征抢走。"""
     assert classify(Task(prompt="x", tags=["sensitive"])) == "sensitive"

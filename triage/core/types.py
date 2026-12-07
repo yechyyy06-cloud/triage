@@ -32,6 +32,7 @@ class Task:
     kind: str = "general"          # 显式指定任务类型；留 general 就让 router 猜
     workdir: str = "."
     files: list[str] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)  # data:image/...;base64,... 
     tags: list[str] = field(default_factory=list)
     budget_usd: float = 0.50       # 这一件事最多花多少钱，超了就停
     timeout_s: int = 300
@@ -54,6 +55,7 @@ class Handoff:
     intent: str                                  # 一句话：要它干什么
     from_agent: str = "orchestrator"
     artifacts: list[str] = field(default_factory=list)   # 文件路径，不是文件内容
+    images: list[str] = field(default_factory=list)      # data URL，跟着活一起走
     constraints: list[str] = field(default_factory=list) # "别改 tests/"、"只用标准库"
     done_when: list[str] = field(default_factory=list)   # 可判定的完成条件
     budget_usd: float = 0.50
@@ -65,6 +67,7 @@ class Handoff:
             "to_agent": self.to_agent,
             "intent": self.intent,
             "artifacts": self.artifacts,
+            "image_count": len(self.images),  # 别把 base64 写进日志，太大了
             "constraints": self.constraints,
             "done_when": self.done_when,
             "budget_usd": self.budget_usd,

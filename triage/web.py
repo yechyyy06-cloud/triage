@@ -97,6 +97,17 @@ button.go:disabled{opacity:.5;cursor:wait}
 .h .a{color:var(--accent);font-size:11px}
 .h .ok{color:var(--ok);font-size:11px}
 .h .no{color:var(--bad);font-size:11px}
+.imgs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.imgs:empty{display:none}
+.thumb{position:relative;width:74px;height:74px;border-radius:9px;overflow:hidden;
+  border:1px solid var(--line)}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb span{position:absolute;top:2px;right:2px;width:18px;height:18px;
+  border-radius:50%;background:rgba(0,0,0,.65);color:#fff;font-size:12px;
+  line-height:18px;text-align:center;cursor:pointer}
+.filebtn{border:1px solid var(--line);border-radius:8px;padding:7px 12px;
+  cursor:pointer;color:var(--dim);font-size:13px}
+.filebtn:hover{background:var(--panel2);color:var(--fg)}
 .err{color:var(--bad);font-size:13px;margin-top:10px}
 .foot{color:var(--dim);font-size:12px;margin-top:36px;text-align:center}
 </style></head><body><div class="wrap">
@@ -108,9 +119,11 @@ button.go:disabled{opacity:.5;cursor:wait}
 
 <h2>任务</h2>
 <div class="composer">
-  <textarea id="p" placeholder="想做点什么？Ctrl+Enter 发送"></textarea>
+  <div class="imgs" id="imgs"></div>
+  <textarea id="p" placeholder="想做点什么？可以直接 Ctrl+V 粘贴截图。Ctrl+Enter 发送"></textarea>
   <div class="row">
     <select id="kind"></select>
+    <label class="filebtn">选择图片<input type="file" id="f" accept="image/*" multiple hidden></label>
     <span class="spacer"></span>
     <button class="go" id="go">发送</button>
   </div>
@@ -131,7 +144,42 @@ button.go:disabled{opacity:.5;cursor:wait}
 </div>
 </div>
 <script>
-let SEL = null, KINDS = [];
+let SEL = null, KINDS = [], IMGS = [];
+
+function renderImgs(){
+  const box = document.getElementById('imgs');
+  box.innerHTML = '';
+  IMGS.forEach((src, i) => {
+    const d = document.createElement('div');
+    d.className = 'thumb';
+    const im = document.createElement('img'); im.src = src;
+    const x = document.createElement('span'); x.textContent = '×';
+    x.onclick = () => { IMGS.splice(i, 1); renderImgs(); };
+    d.appendChild(im); d.appendChild(x); box.appendChild(d);
+  });
+}
+
+function addFile(f){
+  if(!f || !f.type.startsWith('image/')) return;
+  if(IMGS.length >= 4){ document.getElementById('err').textContent = '最多 4 张图'; return; }
+  const r = new FileReader();
+  r.onload = () => { IMGS.push(r.result); renderImgs(); };
+  r.readAsDataURL(f);
+}
+
+document.getElementById('p').addEventListener('paste', e => {
+  const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+  const files = items.filter(x => x.type && x.type.startsWith('image/'))
+                     .map(x => x.getAsFile()).filter(Boolean);
+  if(!files.length) return;      // 纯文本粘贴，走默认行为
+  e.preventDefault();
+  files.forEach(addFile);
+});
+
+document.getElementById('f').addEventListener('change', e => {
+  [...e.target.files].forEach(addFile);
+  e.target.value = '';
+});
 
 async function j(u, o){ const r = await fetch(u, o); if(!r.ok) throw new Error(await r.text()); return r.json(); }
 
@@ -201,11 +249,12 @@ async function send(){
   try{
     const r = await j('/api/run', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({prompt:p, to:SEL, kind:document.getElementById('kind').value})
+      body: JSON.stringify({prompt:p, to:SEL, kind:document.getElementById('kind').value, images:IMGS})
     });
     show(r);
     if(r.attempts && r.attempts.length)
       err.textContent = r.attempts.map(a => `${a.agent}: ${a.skipped || a.error}`).join(' | ');
+    IMGS = []; renderImgs();
     loadHist();
   }catch(e){ err.textContent = String(e); }
   btn.disabled = false; btn.textContent = '发送';
@@ -301,8 +350,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "prompt 为空"}, 400)
             return
 
+        # 只接受 data:image/ 开头的，别让请求里塞进任意 URL 或路径
+        raw_images = payload.get("images") or []
+        images = [
+            x for x in raw_images
+            if isinstance(x, str) and x.startswith("data:image/")
+        ][:4]
+
+        from .core.messages import ImageTooLarge, check_images
+
+        try:
+            check_images(images)
+        except ImageTooLarge as e:
+            self._json({"error": str(e)}, 400)
+            return
+
         to = payload.get("to")
-        task = Task(prompt=prompt, kind=payload.get("kind") or "general")
+        task = Task(prompt=prompt, kind=payload.get("kind") or "general",
+                    images=images)
         # 敏感任务：界面上的"强制指定"也要让路给路由，只可能落到本地
         from .core.router import classify
         if to and classify(task) == "sensitive" and to != "ollama":
@@ -310,7 +375,6 @@ class Handler(BaseHTTPRequestHandler):
 
         rec = dispatch(task, self.registry, self.recorder, force=to, policy="web")
         self._json(rec)
-
 
 def _browser_running() -> bool:
     """粗查一下有没有浏览器进程。用 tasklist，避免引入 psutil。"""

@@ -167,11 +167,30 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     reg = build_registry()
+    images: list[str] = []
+    for img_path in args.image or []:
+        from .core.messages import from_path
+
+        try:
+            images.append(from_path(img_path))
+        except FileNotFoundError as e:
+            print(f"跳过图片: {e}", file=sys.stderr)
+
+    if images:
+        from .core.messages import ImageTooLarge, check_images
+
+        try:
+            check_images(images)
+        except ImageTooLarge as e:
+            print(f"图片太大: {e}", file=sys.stderr)
+            return 2
+
     task = Task(
         prompt=args.prompt,
         kind=args.kind,
         tags=args.tag or [],
         files=args.file or [],
+        images=images,
         budget_usd=args.budget,
         timeout_s=args.timeout,
     )
@@ -249,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--kind", default="general", help="任务类型（见 triage kinds）")
     r.add_argument("--tag", action="append", help="标签，可重复：--tag edit --tag zh")
     r.add_argument("--file", action="append", help="相关文件路径，可重复")
+    r.add_argument("--image", action="append", help="图片路径，可重复（豆包/Gemini 支持看图）")
     r.add_argument("--to", default=None, help="强制指定后端，跳过路由")
     r.add_argument("--policy", default="auto", help="策略名，写进记录用于分组对比")
     r.add_argument("--budget", type=float, default=0.50, help="预算上限（美元）")

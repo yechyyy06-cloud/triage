@@ -73,6 +73,7 @@ def dispatch(
             task_id=task.task_id,
             to_agent=name,
             intent=task.prompt,
+            images=list(task.images),
             budget_usd=task.budget_usd - spent,
         )
         run_id = new_id("r")
