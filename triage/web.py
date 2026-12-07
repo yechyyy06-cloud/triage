@@ -125,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
             targets = [t for t in targets if isinstance(t, str)] or None
 
         task = Task(prompt=prompt, kind=payload.get("kind") or "general",
-                    images=images)
+                    images=images, thinking=_thinking_of(payload))
         job_id = uuid.uuid4().hex[:12]
         with Handler.jobs_lock:
             Handler.jobs[job_id] = {"results": [], "total": 0, "done": False}
@@ -199,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
 
         to = payload.get("to")
         task = Task(prompt=prompt, kind=payload.get("kind") or "general",
-                    images=images)
+                    images=images, thinking=_thinking_of(payload))
         # 敏感任务：界面上的"强制指定"也要让路给路由，只可能落到本地
         from .core.router import classify
         if to and classify(task) == "sensitive" and to != "ollama":
@@ -207,6 +207,19 @@ class Handler(BaseHTTPRequestHandler):
 
         rec = dispatch(task, self.registry, self.recorder, force=to, policy="web")
         self._json(rec)
+
+def _thinking_of(payload: dict) -> bool | None:
+    """界面上的「深度思考」开关 → Task.thinking。
+
+    None 表示"跟随后端默认"，这样不勾也不取消时行为和以前完全一样。
+    """
+    v = payload.get("thinking")
+    if v is True:
+        return True
+    if v is False:
+        return False
+    return None
+
 
 def _usage(index_path) -> dict:
     """把记录汇总成用量面板要的形状。和 CLI 的 triage usage 口径一致。"""

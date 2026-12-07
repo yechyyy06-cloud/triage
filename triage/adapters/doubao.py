@@ -43,9 +43,13 @@ class DoubaoAdapter:
 
         # 思考型模型默认会先"想"几千个 token 再回答。
         # 对翻译、压缩这类任务，那几千 token 全是浪费——关掉它速度能快一个数量级。
-        # 设 DOUBAO_THINKING=on 可以重新打开。
+        # 优先级：单条任务的 thinking 参数 > 环境变量 DOUBAO_THINKING > 默认关。
         extra: dict = {}
-        if os.getenv("DOUBAO_THINKING", "off").lower() in ("off", "disabled", "0", "false"):
+        if handoff.thinking is None:
+            want_thinking = os.getenv("DOUBAO_THINKING", "off").lower() in ("on", "1", "true")
+        else:
+            want_thinking = bool(handoff.thinking)
+        if not want_thinking:
             extra["extra_body"] = {"thinking": {"type": "disabled"}}
 
         resp = client.chat.completions.create(
@@ -76,7 +80,7 @@ class DoubaoAdapter:
         meta = {
             "model": model,
             "provider": "volcengine-ark",
-            "thinking": os.getenv("DOUBAO_THINKING", "off"),
+            "thinking": "on" if want_thinking else "off",
         }
         if reasoning:
             # 截断：日志是给人看的，不是存档

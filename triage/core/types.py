@@ -34,6 +34,7 @@ class Task:
     files: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)  # data:image/...;base64,... 
     tags: list[str] = field(default_factory=list)
+    thinking: bool | None = None   # None=跟随后端默认；True/False=这一条强制开关
     budget_usd: float = 0.50       # 这一件事最多花多少钱，超了就停
     timeout_s: int = 300
 
@@ -56,6 +57,7 @@ class Handoff:
     from_agent: str = "orchestrator"
     artifacts: list[str] = field(default_factory=list)   # 文件路径，不是文件内容
     images: list[str] = field(default_factory=list)      # data URL，跟着活一起走
+    thinking: bool | None = None                         # 这一条是否开启深度思考
     constraints: list[str] = field(default_factory=list) # "别改 tests/"、"只用标准库"
     done_when: list[str] = field(default_factory=list)   # 可判定的完成条件
     budget_usd: float = 0.50

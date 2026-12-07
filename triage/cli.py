@@ -308,6 +308,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         tags=args.tag or [],
         files=args.file or [],
         images=images,
+        thinking=True if args.thinking else None,
         budget_usd=args.budget,
         timeout_s=args.timeout,
     )
@@ -398,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--tag", action="append", help="标签，可重复：--tag edit --tag zh")
     r.add_argument("--file", action="append", help="相关文件路径，可重复")
     r.add_argument("--image", action="append", help="图片路径，可重复（豆包/Gemini 支持看图）")
+    r.add_argument("--thinking", action="store_true",
+                   help="对这条任务开启深度思考（默认跟随后端设置）")
     r.add_argument("--to", default=None, help="强制指定后端，跳过路由")
     r.add_argument("--policy", default="auto", help="策略名，写进记录用于分组对比")
     r.add_argument("--budget", type=float, default=0.50, help="预算上限（美元）")

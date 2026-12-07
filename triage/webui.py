@@ -141,6 +141,8 @@ textarea{width:100%;min-height:44px;max-height:180px;resize:none;border:none;
         <div class="bar">
           <span class="chip" id="pick">选择图片</span>
           <input type="file" id="f" accept="image/*" multiple hidden>
+          <label class="chip" id="thinkChip"><input type="checkbox" id="think"
+            style="margin-right:5px;vertical-align:-1px">深度思考</label>
           <span class="spacer"></span>
           <button class="go" id="go">↑</button>
         </div>
@@ -375,7 +377,8 @@ function setBusy(b){
 async function sendSingle(p){
   const r = await j('/api/run', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({prompt:p, to:SEL, kind:'general', images:IMGS})
+    body: JSON.stringify({prompt:p, to:SEL, kind:'general', images:IMGS,
+                          thinking:document.getElementById('think').checked})
   });
   const feed = document.getElementById('feed');
   feed.insertAdjacentHTML('beforeend', bubbleMe(p) + bubbleAgent(r));
@@ -390,7 +393,8 @@ async function sendAll(p){
 
   const {job_id} = await j('/api/fanout', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({prompt:p, kind:'general', images:IMGS})
+    body: JSON.stringify({prompt:p, kind:'general', images:IMGS,
+                          thinking:document.getElementById('think').checked})
   });
   const w = document.getElementById('waiting');
   let shown = 0;
