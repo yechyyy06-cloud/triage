@@ -1,24 +1,25 @@
 @echo off
-rem Push to GitHub, trying the local proxy first then falling back to direct.
-rem Git does not read the Windows system proxy, so a running VPN does not help
-rem git unless the proxy is passed explicitly.
+rem Push to GitHub. Git ignores the Windows system proxy, so a running VPN
+rem does not help git unless the proxy is passed explicitly. Try the local
+rem proxy first, then fall back to a direct connection.
+rem Keep this file ASCII-only: cmd reads it as GBK and non-ASCII breaks parsing.
 cd /d "%~dp0.."
 
-echo [1/2] 尝试通过本地代理推送...
+echo [1/2] trying local proxy 127.0.0.1:7890 ...
 git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 push origin %*
 if not errorlevel 1 goto done
 
 echo.
-echo [2/2] 代理不可用，改走直连...
+echo [2/2] proxy failed, trying direct ...
 git push origin %*
 if errorlevel 1 (
   echo.
-  echo 推送失败。请检查网络，或确认梯子是否开着。
+  echo Push failed. Check your network or VPN.
   pause
   exit /b 1
 )
 
 :done
 echo.
-echo 推送完成。
+echo Done.
 ping -n 4 127.0.0.1 >nul
