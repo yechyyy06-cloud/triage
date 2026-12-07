@@ -157,6 +157,82 @@ def _attempt_printer(name: str, msg: str) -> None:
         print(f"  · 跳过 {name}：{msg[5:]}", file=sys.stderr, flush=True)
 
 
+def cmd_usage(args: argparse.Namespace) -> int:
+    """汇总本地记录里的调用次数和 token 用量。
+
+    注意口径：这是"我发出去的请求"，不等于"平台扣的费用"。
+    平台可能命中缓存、重试、或者扣在免费额度里，两边对不上是正常的。
+    要核对真实花费，去各家的控制台看账单。
+    """
+    idx = args.runs_dir / "index.jsonl"
+    if not idx.exists():
+        print("还没有运行记录。")
+        return 1
+
+    rows = []
+    for line in idx.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+
+    if args.days:
+        from datetime import datetime, timedelta
+
+        cut = (datetime.now() - timedelta(days=args.days)).isoformat()
+        rows = [r for r in rows if (r.get("started_at") or "") >= cut]
+
+    if not rows:
+        print("这个时间范围内没有记录。")
+        return 1
+
+    def agg(rs):
+        n = len(rs)
+        ok = sum(1 for r in rs if r.get("ok"))
+        tin = sum((r.get("usage") or {}).get("in", 0) for r in rs)
+        tout = sum((r.get("usage") or {}).get("out", 0) for r in rs)
+        return n, ok, tin, tout
+
+    print(f"数据来源: {idx}")
+    print(f"记录条数: {len(rows)}\n")
+
+    by_agent: dict[str, list] = {}
+    for r in rows:
+        by_agent.setdefault(r.get("agent") or "(失败)", []).append(r)
+
+    print(f"{'后端':<14}{'次数':>6}{'成功':>7}{'输入token':>12}{'输出token':>12}")
+    print("-" * 52)
+    for name, rs in sorted(by_agent.items(), key=lambda kv: -len(kv[1])):
+        n, ok, tin, tout = agg(rs)
+        print(f"{name:<14}{n:>6}{ok:>7}{tin:>12}{tout:>12}")
+
+    n, ok, tin, tout = agg(rows)
+    print("-" * 52)
+    print(f"{'合计':<14}{n:>6}{ok:>7}{tin:>12}{tout:>12}")
+
+    # 按天
+    by_day: dict[str, list] = {}
+    for r in rows:
+        day = (r.get("started_at") or "")[:10] or "(无日期)"
+        by_day.setdefault(day, []).append(r)
+
+    print(f"\n{'日期':<14}{'次数':>6}{'输入token':>12}{'输出token':>12}")
+    print("-" * 46)
+    for day in sorted(by_day):
+        rs = by_day[day]
+        _, _, tin, tout = agg(rs)
+        print(f"{day:<14}{len(rs):>6}{tin:>12}{tout:>12}")
+
+    print("\n提示：这是本地发出的请求量，不等于平台扣费。")
+    print("     真实花费请去各平台控制台核对：")
+    print("     豆包 → https://console.volcengine.com/ark  （费用中心）")
+    print("     Gemini → https://aistudio.google.com/apikey （配额）")
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .web import serve
 
@@ -248,6 +324,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("doctor", help="检查每个后端能不能用").set_defaults(func=cmd_doctor)
     sub.add_parser("kinds", help="查看任务类型与路由表").set_defaults(func=cmd_kinds)
+    u = sub.add_parser("usage", help="查看调用次数与 token 用量")
+    u.add_argument("--days", type=int, default=None, help="只看最近 N 天")
+    u.set_defaults(func=cmd_usage)
+
     sub.add_parser("report", help="生成静态 HTML 看板").set_defaults(func=cmd_report)
 
     s = sub.add_parser("serve", help="启动本地可视化工作台")

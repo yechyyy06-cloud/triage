@@ -79,6 +79,23 @@ triage run "这张图里的公式在说什么" --image formula.png
 
 日志里只记图片数量，不记 base64 正文——否则 `runs/index.jsonl` 会被撑爆。
 
+## 用量与成本
+
+```bash
+triage usage              # 按后端和按天汇总调用次数、token
+triage usage --days 7     # 只看最近 7 天
+```
+
+**这统计的是「我发出去的请求」，不等于「平台扣的钱」。**
+平台可能命中缓存、重试、或扣在免费额度里，两边对不上是正常的。
+要核对真实花费只能去各平台控制台：
+
+- 豆包：`console.volcengine.com/ark` → 费用中心
+- Gemini：`aistudio.google.com/apikey` → 配额
+
+> `cost_usd` 字段目前对豆包恒为 0（未接入方舟计价），
+> 所以**任何成本对比在补上计价前都是无效的**。这一点也写在下面的实验结果里。
+
 ## 它怎么选后端
 
 | 任务类型 | 判定依据 | 候选顺序 |
