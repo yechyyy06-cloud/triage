@@ -374,10 +374,10 @@ function setBusy(b){
   btn.textContent = b ? '…' : '↑';
 }
 
-async function sendSingle(p){
+async function sendSingle(p, imgs){
   const r = await j('/api/run', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({prompt:p, to:SEL, kind:'general', images:IMGS,
+    body: JSON.stringify({prompt:p, to:SEL, kind:'general', images:imgs,
                           thinking:document.getElementById('think').checked})
   });
   const feed = document.getElementById('feed');
@@ -385,7 +385,7 @@ async function sendSingle(p){
   feed.scrollTop = feed.scrollHeight;
 }
 
-async function sendAll(p){
+async function sendAll(p, imgs){
   const feed = document.getElementById('feed');
   feed.insertAdjacentHTML('beforeend', bubbleMe(p) +
     '<div class="sys" id="waiting">已发给所有后端，等待回答…</div>');
@@ -393,38 +393,48 @@ async function sendAll(p){
 
   const {job_id} = await j('/api/fanout', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({prompt:p, kind:'general', images:IMGS,
+    body: JSON.stringify({prompt:p, kind:'general', images:imgs,
                           thinking:document.getElementById('think').checked})
   });
-  const w = document.getElementById('waiting');
+
+  const waiting = () => document.getElementById('waiting');
   let shown = 0;
   while(true){
     await new Promise(r => setTimeout(r, 600));
     const st = await j('/api/fanout/' + job_id);
-    // 新到的结果直接插到"等待"提示前面
+    const w = waiting();
     for(const rec of st.results.slice(shown)){
-      w.insertAdjacentHTML('beforebegin', bubbleAgent(rec));
+      if(w) w.insertAdjacentHTML('beforebegin', bubbleAgent(rec));
       shown++;
     }
+    // 该来的都来了就去掉提示，不必等 done（慢的那个可能还在超时里）
+    if(w && st.expected && st.results.length >= st.expected) w.remove();
     feed.scrollTop = feed.scrollHeight;
     if(st.done) break;
   }
+  const w = waiting();
   if(w) w.remove();
 }
 
 async function send(){
   if(BUSY) return;
-  const p = document.getElementById('p').value.trim();
+  const el = document.getElementById('p');
+  const p = el.value.trim();
   if(!p) return;
-  const err = document.getElementById('hint');
-  err.textContent = '';
+
+  // 先把输入框清空，让用户能马上打下一条；失败时再还原
+  const imgs = IMGS.slice();
+  el.value = '';
+  IMGS = []; renderImgs();
+
+  const hint = document.getElementById('hint');
+  hint.textContent = '';
   setBusy(true);
   try{
-    if(SEL) await sendSingle(p); else await sendAll(p);
-    document.getElementById('p').value = '';
-    IMGS = []; renderImgs();
+    if(SEL) await sendSingle(p, imgs); else await sendAll(p, imgs);
   }catch(e){
-    err.innerHTML = '<span class="err">' + esc(String(e)) + '</span>';
+    el.value = p;
+    hint.innerHTML = '<span class="err">' + esc(String(e)) + '</span>';
   }
   setBusy(false);
   if(document.getElementById('drawer').classList.contains('open')){

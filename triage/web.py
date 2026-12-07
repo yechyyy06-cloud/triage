@@ -128,7 +128,8 @@ class Handler(BaseHTTPRequestHandler):
                     images=images, thinking=_thinking_of(payload))
         job_id = uuid.uuid4().hex[:12]
         with Handler.jobs_lock:
-            Handler.jobs[job_id] = {"results": [], "total": 0, "done": False}
+            Handler.jobs[job_id] = {"results": [], "total": 0, "expected": 0,
+                                    "done": False}
             # 只留最近 20 个任务，避免长跑之后内存里堆一堆
             for old in list(Handler.jobs)[:-20]:
                 Handler.jobs.pop(old, None)
@@ -138,6 +139,10 @@ class Handler(BaseHTTPRequestHandler):
         def work() -> None:
             from .core.fanout import run_many
 
+            def start(names: list[str]) -> None:
+                with Handler.jobs_lock:
+                    Handler.jobs[job_id]["expected"] = len(names)
+
             def add(rec: dict) -> None:
                 with Handler.jobs_lock:
                     job = Handler.jobs[job_id]
@@ -146,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
 
             try:
                 run_many(task, registry, recorder, targets=targets,
-                         policy="fanout", on_result=add)
+                         policy="fanout", on_result=add, on_start=start)
             finally:
                 with Handler.jobs_lock:
                     Handler.jobs[job_id]["done"] = True

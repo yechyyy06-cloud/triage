@@ -28,16 +28,24 @@ def run_many(
     targets: list[str] | None = None,
     policy: str = "fanout",
     on_result: Callable[[dict], None] | None = None,
+    on_start: Callable[[list[str]], None] | None = None,
 ) -> list[dict]:
     """把 task 同时发给多个后端，按完成顺序返回记录。
 
-    targets 为空时，自动选所有"当前可用"的后端。
-    每条结果都写进同一个 runs/index.jsonl，和单发没有区别。
+    targets 为空时，自动选所有"当前可用"的后端（mock 是假后端，不参与广播）。
+    on_start 会在真正开始前收到目标名单，界面可以用它知道"总共该有几个回答"。
     """
-    names = targets or [a.name for a in registry.all() if a.available()[0]]
+    if targets:
+        names = targets
+    else:
+        names = [a.name for a in registry.all()
+                 if a.name != "mock" and a.available()[0]]
     # 去重但保持顺序
     seen: set[str] = set()
     names = [n for n in names if not (n in seen or seen.add(n))]
+
+    if on_start:
+        on_start(names)
 
     def one(name: str) -> dict:
         # 每个后端一个独立 task_id，否则日志里分不清哪条是哪家的
