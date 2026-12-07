@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -311,6 +312,91 @@ class Handler(BaseHTTPRequestHandler):
         self._json(rec)
 
 
+def _browser_running() -> bool:
+    """粗查一下有没有浏览器进程。用 tasklist，避免引入 psutil。"""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["tasklist"], capture_output=True, text=True, timeout=8
+        ).stdout.lower()
+    except Exception:
+        return True  # 查不出来就当能用，别用弹窗烦用户
+    return any(n in out for n in ("msedge.exe", "chrome.exe", "firefox.exe"))
+
+
+def _open_browser(url: str) -> bool:
+    """打开浏览器，并确认它真的起来了。
+
+    只判断"调用没报错"是不够的：Windows 上默认浏览器关联损坏时，
+    调用会返回成功，但浏览器根本没启动——用户看到的就是"双击没反应"。
+    """
+    import subprocess
+
+    candidates = [
+        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Mozilla Firefox\firefox.exe"),
+    ]
+    launched = False
+    for exe in candidates:
+        if os.path.exists(exe):
+            try:
+                subprocess.Popen([exe, url])
+                launched = True
+                break
+            except Exception:
+                continue
+    if not launched:
+        try:
+            webbrowser.open(url)
+            launched = True
+        except Exception:
+            pass
+    if not launched:
+        return False
+
+    # 等一会儿，再看浏览器是不是真的活着
+    import time
+
+    for _ in range(6):
+        time.sleep(0.8)
+        if _browser_running():
+            return True
+    return False
+
+
+def _say(msg: str) -> None:
+    """有控制台就打印，没有就静默。
+
+    注意：启动时不弹窗。MessageBox 是阻塞的，弹出来会卡住 serve_forever——
+    "启动成功"的提示反而导致启动不了。
+    """
+    try:
+        if sys.stdout is not None:
+            print(msg, flush=True)
+    except Exception:
+        pass
+
+
+def _warn(msg: str) -> None:
+    """出错时才弹窗：pythonw 没有控制台，不弹窗用户就完全看不到。"""
+    try:
+        if sys.stdout is not None:
+            print(msg, flush=True)
+            return
+    except Exception:
+        pass
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(0, msg, "triage 工作台", 0x30)
+    except Exception:
+        pass
+
+
 def _port_busy(host: str, port: int) -> bool:
     """能连上就说明有人已经在用了。"""
     import socket
@@ -351,20 +437,13 @@ def serve(host: str = "127.0.0.1", port: int = 8765,
         return
 
     url = f"http://{host}:{port}"
-    print()
-    print("  triage 工作台已启动")
-    print(f"  在浏览器里打开:  {url}")
-    print("  关掉这个窗口会停止服务；也可以在网页底部点「退出工作台」。")
-    print()
+    _say(f"triage 工作台已启动：{url}")
+    _say("点网页底部的「退出工作台」可停止服务。")
 
     if open_browser:
         def _open() -> None:
-            try:
-                opened = webbrowser.open(url)
-            except Exception:
-                opened = False
-            if not opened:
-                print(f"  (没能自动打开浏览器，请手动复制上面的地址)")
+            if not _open_browser(url):
+                _warn(f"没能自动打开浏览器，请手动访问：{url}")
 
         threading.Timer(0.8, _open).start()
     try:
