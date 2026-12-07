@@ -233,6 +233,47 @@ def cmd_usage(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_panel(args: argparse.Namespace) -> int:
+    """把同一个问题同时发给多个后端，谁先答谁先出。"""
+    import threading
+    import time
+
+    from .core.fanout import run_many
+
+    reg = build_registry()
+    task = Task(prompt=args.prompt, kind=args.kind, tags=args.tag or [])
+    targets = args.to or None
+
+    lock = threading.Lock()
+    stats = {"ok": 0, "total": 0}
+
+    def show(rec: dict) -> None:
+        with lock:
+            stats["total"] += 1
+            if rec["ok"]:
+                stats["ok"] += 1
+            head = f"{rec['agent'] or '?'}  ·  {rec['latency_ms']} ms"
+            if not rec["ok"]:
+                why = (rec.get("attempts") or [{}])[0]
+                print(f"\n【{head}】 ✘ {why.get('skipped') or why.get('error') or '失败'}",
+                      flush=True)
+                return
+            print(f"\n【{head}】", flush=True)
+            print("-" * 72, flush=True)
+            print((rec["text"] or "").strip() or "(空)", flush=True)
+
+    print(f"广播给: {', '.join(targets) if targets else '所有可用后端'}")
+    print("=" * 72, flush=True)
+    t0 = time.time()
+    run_many(task, reg, Recorder(args.runs_dir), targets=targets,
+             policy=args.policy, on_result=show)
+    elapsed = int((time.time() - t0) * 1000)
+
+    print("\n" + "=" * 72)
+    print(f"{stats['ok']}/{stats['total']} 个后端作答，总耗时 {elapsed} ms")
+    return 0 if stats["ok"] else 1
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .web import serve
 
@@ -324,6 +365,14 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("doctor", help="检查每个后端能不能用").set_defaults(func=cmd_doctor)
     sub.add_parser("kinds", help="查看任务类型与路由表").set_defaults(func=cmd_kinds)
+
+    pn = sub.add_parser("panel", help="同题广播：同时发给多个后端")
+    pn.add_argument("prompt", help="要问的问题")
+    pn.add_argument("--kind", default="general", help="任务类型")
+    pn.add_argument("--tag", action="append", help="标签，可重复")
+    pn.add_argument("--to", action="append", help="指定后端，可重复；不填=所有可用后端")
+    pn.add_argument("--policy", default="fanout", help="写进记录的策略名")
+    pn.set_defaults(func=cmd_panel)
     u = sub.add_parser("usage", help="查看调用次数与 token 用量")
     u.add_argument("--days", type=int, default=None, help="只看最近 N 天")
     u.set_defaults(func=cmd_usage)

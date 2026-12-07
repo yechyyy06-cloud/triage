@@ -86,7 +86,17 @@ button.go:disabled{opacity:.5;cursor:wait}
 .out .meta{color:var(--dim);font-size:12px;margin-bottom:10px;
   display:flex;gap:14px;flex-wrap:wrap}
 .out .meta b{color:var(--accent);font-weight:600}
-.out pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
+.bub{background:#0e131b;border:1px solid var(--line);border-radius:10px;
+  padding:10px 13px;margin-bottom:9px}
+.bub .bh{color:var(--accent);font-size:11px;margin-bottom:6px;
+  letter-spacing:.04em}
+.bub .bb{white-space:pre-wrap;font-size:13.5px;line-height:1.7}
+.bub.bad .bh{color:var(--bad)}
+.bub.wait{color:var(--dim);font-size:12px;text-align:center}
+.fanbox{display:flex;align-items:center;gap:6px;font-size:13px;
+  color:var(--dim);cursor:pointer;user-select:none}
+.fanbox input{accent-color:var(--accent)}
+.out pre{margin:0;white-space:normal}
 .hist{display:flex;flex-direction:column;gap:6px}
 .h{background:var(--panel);border:1px solid var(--line);border-radius:9px;
   padding:9px 13px;font-size:12.5px;display:flex;gap:12px;align-items:center;
@@ -136,6 +146,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
   <div class="row">
     <select id="kind"></select>
     <label class="filebtn">选择图片<input type="file" id="f" accept="image/*" multiple hidden></label>
+    <label class="fanbox"><input type="checkbox" id="fan"> 群发（问所有可用后端）</label>
     <span class="spacer"></span>
     <button class="go" id="go">发送</button>
   </div>
@@ -278,6 +289,43 @@ function show(r){
   document.getElementById('text').textContent = r.text || '(无输出)';
 }
 
+function esc(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function renderFanout(st){
+  const parts = st.results.map(r => {
+    if(!r.ok){
+      const a = (r.attempts && r.attempts[0]) || {};
+      return `<div class="bub bad"><div class="bh">${esc(r.agent || '?')} · 失败</div>` +
+             `<div class="bb">${esc(a.skipped || a.error || '')}</div></div>`;
+    }
+    return `<div class="bub"><div class="bh">${esc(r.agent)} · ${r.latency_ms} ms</div>` +
+           `<div class="bb">${esc(r.text)}</div></div>`;
+  }).join('');
+  const wait = st.done ? '' : '<div class="bub wait">其他后端还在答…</div>';
+  document.getElementById('meta').innerHTML = `<span>已完成 <b>${st.results.length}</b> 个</span>`;
+  document.getElementById('text').innerHTML = parts + wait;
+}
+
+async function sendFanout(p){
+  document.getElementById('out').classList.add('show');
+  document.getElementById('text').innerHTML = '<div class="bub wait">已发出，等待回答…</div>';
+  const {job_id} = await j('/api/fanout', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({prompt:p, kind:document.getElementById('kind').value, images:IMGS})
+  });
+  while(true){
+    await new Promise(r => setTimeout(r, 700));
+    const st = await j('/api/fanout/' + job_id);
+    renderFanout(st);
+    if(st.done) break;
+  }
+  IMGS = []; renderImgs();
+  loadHist(); loadUsage();
+}
+
 async function send(){
   const p = document.getElementById('p').value.trim();
   if(!p) return;
@@ -285,16 +333,20 @@ async function send(){
   const err = document.getElementById('err');
   btn.disabled = true; btn.textContent = '运行中…'; err.textContent = '';
   try{
-    const r = await j('/api/run', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({prompt:p, to:SEL, kind:document.getElementById('kind').value, images:IMGS})
-    });
-    show(r);
-    if(r.attempts && r.attempts.length)
-      err.textContent = r.attempts.map(a => `${a.agent}: ${a.skipped || a.error}`).join(' | ');
-    IMGS = []; renderImgs();
-    loadHist();
-    loadUsage();
+    if(document.getElementById('fan').checked){
+      await sendFanout(p);
+    } else {
+      const r = await j('/api/run', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({prompt:p, to:SEL, kind:document.getElementById('kind').value, images:IMGS})
+      });
+      show(r);
+      if(r.attempts && r.attempts.length)
+        err.textContent = r.attempts.map(a => `${a.agent}: ${a.skipped || a.error}`).join(' | ');
+      IMGS = []; renderImgs();
+      loadHist();
+      loadUsage();
+    }
   }catch(e){ err.textContent = String(e); }
   btn.disabled = false; btn.textContent = '发送';
 }
@@ -319,6 +371,9 @@ class Handler(BaseHTTPRequestHandler):
     registry = None
     recorder = None
     home: Path = Path(".")
+    # 广播任务的结果暂存：job_id -> {"results": [...], "total": n, "done": bool}
+    jobs: dict[str, dict] = {}
+    jobs_lock = threading.Lock()
 
     def log_message(self, *_args) -> None:  # 别把访问日志打到终端里
         pass
@@ -370,7 +425,68 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/usage":
             self._json(_usage(self.recorder.index))
             return
+
+        if path.startswith("/api/fanout/"):
+            job_id = path.rsplit("/", 1)[-1]
+            with Handler.jobs_lock:
+                job = Handler.jobs.get(job_id)
+            if not job:
+                self._json({"error": "没有这个任务"}, 404)
+                return
+            self._json(job)
+            return
         self._json({"error": "not found"}, 404)
+
+    def _handle_fanout(self, payload: dict) -> None:
+        """把一个任务同时发给多个后端。
+
+        立刻返回 job_id，结果在后台累积；界面轮询拿已完成的部分，
+        这样"谁先答谁先出"，而不是等最慢的那个。
+        """
+        import uuid
+
+        prompt = (payload.get("prompt") or "").strip()
+        if not prompt:
+            self._json({"error": "prompt 为空"}, 400)
+            return
+
+        raw_images = payload.get("images") or []
+        images = [x for x in raw_images
+                  if isinstance(x, str) and x.startswith("data:image/")][:4]
+
+        targets = payload.get("targets") or None
+        if isinstance(targets, list):
+            targets = [t for t in targets if isinstance(t, str)] or None
+
+        task = Task(prompt=prompt, kind=payload.get("kind") or "general",
+                    images=images)
+        job_id = uuid.uuid4().hex[:12]
+        with Handler.jobs_lock:
+            Handler.jobs[job_id] = {"results": [], "total": 0, "done": False}
+            # 只留最近 20 个任务，避免长跑之后内存里堆一堆
+            for old in list(Handler.jobs)[:-20]:
+                Handler.jobs.pop(old, None)
+
+        registry, recorder = self.registry, self.recorder
+
+        def work() -> None:
+            from .core.fanout import run_many
+
+            def add(rec: dict) -> None:
+                with Handler.jobs_lock:
+                    job = Handler.jobs[job_id]
+                    job["results"].append(rec)
+                    job["total"] = len(job["results"])
+
+            try:
+                run_many(task, registry, recorder, targets=targets,
+                         policy="fanout", on_result=add)
+            finally:
+                with Handler.jobs_lock:
+                    Handler.jobs[job_id]["done"] = True
+
+        threading.Thread(target=work, daemon=True).start()
+        self._json({"job_id": job_id})
 
     def do_POST(self) -> None:
         path = self.path.split("?")[0]
@@ -379,14 +495,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
-        if path != "/api/run":
-            self._json({"error": "not found"}, 404)
-            return
+
         try:
             n = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(n) or b"{}")
         except Exception as e:
             self._json({"error": f"bad request: {e}"}, 400)
+            return
+
+        if path == "/api/fanout":
+            self._handle_fanout(payload)
+            return
+
+        if path != "/api/run":
+            self._json({"error": "not found"}, 404)
             return
 
         prompt = (payload.get("prompt") or "").strip()
