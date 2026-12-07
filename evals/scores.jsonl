@@ -1,0 +1,12 @@
+{"run_id": "r-20261203-8d526478", "eval_id": "m-001", "score": 1, "policy": "doubao_nothink"}
+{"run_id": "r-20261203-6014520e", "eval_id": "m-002", "score": 2, "policy": "doubao_nothink"}
+{"run_id": "r-20261203-518cd710", "eval_id": "m-009", "score": 1, "policy": "doubao_nothink"}
+{"run_id": "r-20261203-50543a3e", "eval_id": "m-013", "score": 1, "policy": "doubao_nothink"}
+{"run_id": "r-20261203-90bc20bf", "eval_id": "m-015", "score": 1, "policy": "doubao_nothink"}
+{"run_id": "r-20261203-a16043d2", "eval_id": "m-018", "score": 2, "policy": "doubao_nothink"}
+{"run_id": "r-20261203-9c7d5e6b", "eval_id": "m-001", "score": 1, "policy": "fixed_gemini"}
+{"run_id": "r-20261203-68decf84", "eval_id": "m-002", "score": 1, "policy": "fixed_gemini"}
+{"run_id": "r-20261203-e0220f5e", "eval_id": "m-009", "score": 1, "policy": "fixed_gemini"}
+{"run_id": "r-20261203-6bff6e86", "eval_id": "m-013", "score": 1, "policy": "fixed_gemini"}
+{"run_id": "r-20261203-acbf4bd6", "eval_id": "m-015", "score": 1, "policy": "fixed_gemini"}
+{"run_id": "r-20261203-897afd7a", "eval_id": "m-018", "score": 1, "policy": "fixed_gemini"}
