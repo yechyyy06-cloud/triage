@@ -94,6 +94,31 @@ textarea{width:100%;min-height:44px;max-height:180px;resize:none;border:none;
   background:var(--accent);color:#fff;font-size:16px;line-height:1}
 .go:disabled{opacity:.45;cursor:wait}
 .hint{font-size:11.5px;color:#b3aea4;margin-top:6px}
+
+/* ---------- 右侧统计抽屉 ---------- */
+.drawer{width:0;flex:0 0 0;background:#fbfaf7;border-left:1px solid var(--line);
+  overflow:hidden;display:flex;flex-direction:column;
+  transition:flex-basis .16s ease,width .16s ease}
+.drawer.open{width:344px;flex:0 0 344px}
+.dh{padding:14px 16px 8px;font-size:13px;color:var(--dim);
+  display:flex;align-items:center}
+.dh .x{margin-left:auto;cursor:pointer;color:#b3aea4}
+.dbody{padding:0 14px 18px;overflow-y:auto;flex:1}
+.stats2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.st{background:#fff;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+.st .k{font-size:11px;color:var(--dim)}
+.st .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.rtab{width:100%;border-collapse:collapse;font-size:12px}
+.rtab th{color:var(--dim);font-weight:500;text-align:left;padding:6px 4px;
+  border-bottom:1px solid var(--line)}
+.rtab td{padding:6px 4px;border-bottom:1px solid #f1ede5;cursor:pointer}
+.rtab tr:hover td{background:#f4f1ea}
+.rtab td.n,.rtab th.n{text-align:right;font-variant-numeric:tabular-nums}
+.detail{margin-top:12px;background:#fff;border:1px solid var(--line);
+  border-radius:9px;padding:11px;font-size:12px;line-height:1.7}
+.detail .lbl{color:var(--dim);font-size:11px;margin-top:9px}
+.detail .val{white-space:pre-wrap;margin-top:3px;max-height:200px;overflow:auto}
+.detail .val.mono{font-family:Consolas,monospace;font-size:11px;color:#666}
 </style></head><body>
 <div class="app">
   <aside class="side">
@@ -105,6 +130,7 @@ textarea{width:100%;min-height:44px;max-height:180px;resize:none;border:none;
   <main class="main">
     <div class="top">
       <b id="title">全部后端</b>
+      <span class="chip" id="statsBtn">统计</span>
       <span class="sub" id="sub"></span>
     </div>
     <div class="feed" id="feed"></div>
@@ -122,6 +148,11 @@ textarea{width:100%;min-height:44px;max-height:180px;resize:none;border:none;
       <div class="hint" id="hint">选左边的某个后端只问它；不选就是全部一起问。</div>
     </div>
   </main>
+
+  <aside class="drawer" id="drawer">
+    <div class="dh">用量与明细<span class="x" id="drawerClose">✕</span></div>
+    <div class="dbody" id="dbody"></div>
+  </aside>
 </div>
 <script>
 let AGENTS = [], SEL = null, IMGS = [], BUSY = false;
@@ -260,6 +291,79 @@ document.getElementById('f').addEventListener('change', e => {
 });
 document.getElementById('pick').onclick = () => document.getElementById('f').click();
 
+function fmtTok(n){
+  n = Number(n) || 0;
+  if(n >= 1000000) return (n/1000000).toFixed(2) + 'M';
+  if(n >= 10000) return (n/1000).toFixed(1) + 'k';
+  return String(n);
+}
+
+let HIST = [];
+
+function showDetail(r){
+  const m = r.meta || {};
+  const u = r.usage || {};
+  let h = `<div class="detail"><b>${esc(r.agent || '失败')}</b> · ${r.latency_ms || 0} ms · ` +
+          `${u.in || 0} → ${u.out || 0} tok`;
+  h += `<div class="lbl">问题</div><div class="val">${esc(r.prompt)}</div>`;
+  if(r.ok){
+    h += `<div class="lbl">回答</div><div class="val">${esc(r.text)}</div>`;
+  } else {
+    const a = (r.attempts || [{}])[0] || {};
+    h += `<div class="lbl">失败原因</div><div class="val">${esc(a.skipped || a.error || '')}</div>`;
+  }
+  if(m.reasoning){
+    h += `<div class="lbl">思考过程（thinking=${esc(m.thinking || '?')}）</div>` +
+         `<div class="val">${esc(m.reasoning)}</div>`;
+  }
+  if(m.model){
+    h += `<div class="lbl">模型</div><div class="val">${esc(m.model)}</div>`;
+  }
+  if(r.started_at){
+    h += `<div class="lbl">时间</div><div class="val">${esc(r.started_at)}</div>`;
+  }
+  h += '</div>';
+  document.getElementById('detail').innerHTML = h;
+}
+
+async function loadStats(){
+  const [u, hist] = await Promise.all([
+    j('/api/usage'), j('/api/history?limit=40')
+  ]);
+  HIST = hist;
+
+  let html = `<div class="stats2">
+    <div class="st"><div class="k">今日调用</div><div class="v">${u.today.n}</div></div>
+    <div class="st"><div class="k">今日输出</div><div class="v">${fmtTok(u.today.tout)}</div></div>
+    <div class="st"><div class="k">累计调用</div><div class="v">${u.total.n}</div></div>
+    <div class="st"><div class="k">累计输出</div><div class="v">${fmtTok(u.total.tout)}</div></div>
+  </div>`;
+
+  html += '<table class="rtab"><thead><tr><th>时间</th><th>后端</th>' +
+          '<th class="n">耗时</th><th class="n">出tok</th></tr></thead><tbody>';
+  hist.slice(0, 20).forEach((r, i) => {
+    html += `<tr data-i="${i}"><td>${esc(hhmm(r.started_at))}</td>` +
+            `<td>${esc(r.agent || '✗')}</td>` +
+            `<td class="n">${r.latency_ms || 0}</td>` +
+            `<td class="n">${(r.usage || {}).out || 0}</td></tr>`;
+  });
+  html += '</tbody></table><div id="detail"><div class="detail" style="color:#b3aea4">' +
+          '点上面任意一行看详情</div></div>';
+
+  document.getElementById('dbody').innerHTML = html;
+  document.getElementById('dbody').querySelectorAll('tr[data-i]').forEach(tr => {
+    tr.onclick = () => showDetail(HIST[Number(tr.dataset.i)]);
+  });
+}
+
+document.getElementById('statsBtn').onclick = async () => {
+  const d = document.getElementById('drawer');
+  const open = d.classList.toggle('open');
+  if(open){ try{ await loadStats(); }catch(e){ /* 静默 */ } }
+};
+document.getElementById('drawerClose').onclick = () =>
+  document.getElementById('drawer').classList.remove('open');
+
 /* ---------- 发送 ---------- */
 function setBusy(b){
   BUSY = b;
@@ -319,6 +423,9 @@ async function send(){
     err.innerHTML = '<span class="err">' + esc(String(e)) + '</span>';
   }
   setBusy(false);
+  if(document.getElementById('drawer').classList.contains('open')){
+    loadStats().catch(() => {});
+  }
 }
 
 document.getElementById('go').onclick = send;

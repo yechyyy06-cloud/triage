@@ -60,6 +60,28 @@ class DoubaoAdapter:
 
         text = resp.choices[0].message.content or ""
         usage = getattr(resp, "usage", None)
+
+        # 思考型模型会额外返回 reasoning_content（方舟扩展字段）。
+        # 关掉思考时它不存在；打开时可以拿来看它到底在想什么。
+        reasoning = ""
+        try:
+            msg = resp.choices[0].message
+            reasoning = getattr(msg, "reasoning_content", "") or ""
+            if not reasoning:
+                extra = getattr(msg, "model_extra", None) or {}
+                reasoning = str(extra.get("reasoning_content") or "")
+        except Exception:
+            reasoning = ""
+
+        meta = {
+            "model": model,
+            "provider": "volcengine-ark",
+            "thinking": os.getenv("DOUBAO_THINKING", "off"),
+        }
+        if reasoning:
+            # 截断：日志是给人看的，不是存档
+            meta["reasoning"] = reasoning[:2000]
+
         return RunResult(
             ok=True,
             text=text,
@@ -68,5 +90,5 @@ class DoubaoAdapter:
             usage_out=getattr(usage, "completion_tokens", 0) or 0,
             cost_usd=0.0,  # 方舟有免费额度，先记 0；真实计费接进来再填
             latency_ms=latency,
-            meta={"model": model, "provider": "volcengine-ark"},
+            meta=meta,
         )
