@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -123,7 +124,10 @@ button.go:disabled{opacity:.5;cursor:wait}
 <h2>最近</h2>
 <div class="hist" id="hist"></div>
 
-<div class="foot">triage · 本地运行 · 数据不出这台机器（除非你选了云端后端）</div>
+<div class="foot">
+  <a href="#" id="quit">退出工作台</a>
+  &nbsp;·&nbsp; 本地运行 · 数据不出这台机器（除非你选了云端后端）
+</div>
 </div>
 <script>
 let SEL = null, KINDS = [];
@@ -207,6 +211,13 @@ async function send(){
 }
 
 document.getElementById('go').onclick = send;
+document.getElementById('quit').onclick = async e => {
+  e.preventDefault();
+  if(!confirm('关闭工作台？之后网页就打不开了，下次用桌面快捷方式重新启动。')) return;
+  try{ await fetch('/api/shutdown', {method:'POST'}); }catch(_){}
+  document.body.innerHTML = '<div style="padding:80px;text-align:center;color:#8794a5">' +
+    '工作台已关闭。可以关掉这个标签页了。</div>';
+};
 document.getElementById('p').addEventListener('keydown', e => {
   if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send();
 });
@@ -268,7 +279,13 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
-        if self.path.split("?")[0] != "/api/run":
+        path = self.path.split("?")[0]
+        if path == "/api/shutdown":
+            # 让网页能体面地关掉服务，就不需要用户去找那个黑窗口
+            self._json({"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+        if path != "/api/run":
             self._json({"error": "not found"}, 404)
             return
         try:
@@ -334,12 +351,32 @@ def serve(host: str = "127.0.0.1", port: int = 8765,
         return
 
     url = f"http://{host}:{port}"
-    print(f"triage 工作台已启动: {url}")
-    print("按 Ctrl+C 停止")
+    print()
+    print("  triage 工作台已启动")
+    print(f"  在浏览器里打开:  {url}")
+    print("  关掉这个窗口会停止服务；也可以在网页底部点「退出工作台」。")
+    print()
+
     if open_browser:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        def _open() -> None:
+            try:
+                opened = webbrowser.open(url)
+            except Exception:
+                opened = False
+            if not opened:
+                print(f"  (没能自动打开浏览器，请手动复制上面的地址)")
+
+        threading.Timer(0.8, _open).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n已停止。")
         httpd.shutdown()
+
+    # 用 os._exit 而不是 return：ThreadingHTTPServer 有时会留下 daemon 线程，
+    # 进程退不干净，用户会在任务管理器里看到残留的 pythonw。
+    # 这里没有任何需要清理的资源（记录都已落盘），直接退出最干净。
+    print("已停止。")
+    import sys
+
+    sys.stdout.flush()
+    os._exit(0)
