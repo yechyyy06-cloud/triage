@@ -1,0 +1,22 @@
+[project]
+name = "triage"
+version = "0.1.0"
+description = "按任务类型把活派给合适的 AI 后端，省钱、可追溯、可复现"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "your-name" }]
+dependencies = []
+
+[project.optional-dependencies]
+llm = ["openai>=1.40"]
+
+[project.scripts]
+triage = "triage.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["triage*"]

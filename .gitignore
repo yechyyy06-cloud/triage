@@ -1,0 +1,27 @@
+# 生成的产物：由 `triage report` 现场生成，不进版本库
+report.html
+
+# 作废的评分记录：留档但不提交
+evals/scores.invalid-*.jsonl
+
+# 实验输出：不进版本库（数据可能很大，也可能含敏感内容）
+runs/
+traces/
+
+# 密钥：永远不进版本库
+.env
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
