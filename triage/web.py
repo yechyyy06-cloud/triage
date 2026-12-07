@@ -1,0 +1,345 @@
+"""本地 Web 工作台。零依赖：只用标准库 http.server。
+
+设计原则（ROADMAP 里定的铁律）：
+  UI 只能读数据、只能调 dispatch()，不能自己写业务逻辑。
+  所有能力都必须是 core 里已有的东西，UI 只是一层壳。
+
+安全：
+  只监听 127.0.0.1，不对外。没有鉴权，因为本机单用户。
+  如果你要改成 0.0.0.0，先加 token 校验。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .adapters.claude_code import ClaudeCodeAdapter
+from .adapters.codex import CodexAdapter
+from .adapters.doubao import DoubaoAdapter
+from .adapters.gemini import GeminiAdapter
+from .adapters.mock import MockAdapter
+from .adapters.ollama import OllamaAdapter
+from .core.recorder import Recorder
+from .core.router import ROUTES
+from .core.runner import dispatch
+from .core.types import Task
+
+HTML = r"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>triage · 工作台</title>
+<style>
+:root{
+  --bg:#0b0e13; --panel:#141922; --panel2:#1a212c; --line:#242c38;
+  --fg:#e8eef6; --dim:#8794a5; --ok:#3ddc84; --bad:#ff5c5c;
+  --accent:#5aa9ff; --accent2:#7b6cff;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.65 -apple-system,"Segoe UI",system-ui,"Microsoft YaHei",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+h1{font-size:20px;margin:0;letter-spacing:.02em}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);
+  box-shadow:0 0 8px var(--ok)}
+.sub{color:var(--dim);font-size:13px;margin:0 0 24px 20px}
+h2{font-size:12px;color:var(--dim);font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;margin:0 0 12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
+  gap:10px;margin-bottom:26px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:14px 16px;cursor:pointer;transition:.15s;position:relative}
+.card:hover{background:var(--panel2);border-color:#33415a}
+.card.sel{border-color:var(--accent);background:#16233a;
+  box-shadow:0 0 0 1px var(--accent) inset}
+.card.off{opacity:.42;cursor:not-allowed}
+.card .nm{font-weight:600;font-size:15px;display:flex;align-items:center;gap:7px}
+.card .st{font-size:11px;margin-top:5px}
+.card .st.on{color:var(--ok)} .card .st.no{color:var(--bad)}
+.card .ct{color:var(--dim);font-size:11px;margin-top:2px;
+  font-variant-numeric:tabular-nums}
+.pill{font-size:10px;padding:1px 6px;border-radius:20px;border:1px solid var(--line);
+  color:var(--dim)}
+.composer{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:14px;margin-bottom:14px}
+textarea{width:100%;min-height:88px;resize:vertical;background:#0e131b;
+  border:1px solid var(--line);border-radius:9px;color:var(--fg);
+  padding:11px 13px;font:inherit;outline:none}
+textarea:focus{border-color:var(--accent)}
+.row{display:flex;gap:10px;align-items:center;margin-top:11px;flex-wrap:wrap}
+select,button{font:inherit;border-radius:8px;border:1px solid var(--line);
+  background:#0e131b;color:var(--fg);padding:7px 12px;outline:none}
+button{cursor:pointer;transition:.15s}
+button.go{background:linear-gradient(90deg,var(--accent),var(--accent2));
+  border:none;color:#fff;font-weight:600;padding:8px 22px}
+button.go:disabled{opacity:.5;cursor:wait}
+.spacer{flex:1}
+.out{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:16px;margin-bottom:22px;display:none}
+.out.show{display:block}
+.out .meta{color:var(--dim);font-size:12px;margin-bottom:10px;
+  display:flex;gap:14px;flex-wrap:wrap}
+.out .meta b{color:var(--accent);font-weight:600}
+.out pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
+.hist{display:flex;flex-direction:column;gap:6px}
+.h{background:var(--panel);border:1px solid var(--line);border-radius:9px;
+  padding:9px 13px;font-size:12.5px;display:flex;gap:12px;align-items:center;
+  cursor:pointer}
+.h:hover{background:var(--panel2)}
+.h .t{color:var(--dim);flex:1;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.h .a{color:var(--accent);font-size:11px}
+.h .ok{color:var(--ok);font-size:11px}
+.h .no{color:var(--bad);font-size:11px}
+.err{color:var(--bad);font-size:13px;margin-top:10px}
+.foot{color:var(--dim);font-size:12px;margin-top:36px;text-align:center}
+</style></head><body><div class="wrap">
+<header><h1>triage</h1><span class="dot"></span></header>
+<p class="sub">点一个后端，或者留空自动路由。每条都会记录。</p>
+
+<h2>后端</h2>
+<div class="cards" id="cards"></div>
+
+<h2>任务</h2>
+<div class="composer">
+  <textarea id="p" placeholder="想做点什么？Ctrl+Enter 发送"></textarea>
+  <div class="row">
+    <select id="kind"></select>
+    <span class="spacer"></span>
+    <button class="go" id="go">发送</button>
+  </div>
+  <div class="err" id="err"></div>
+</div>
+
+<div class="out" id="out">
+  <div class="meta" id="meta"></div>
+  <pre id="text"></pre>
+</div>
+
+<h2>最近</h2>
+<div class="hist" id="hist"></div>
+
+<div class="foot">triage · 本地运行 · 数据不出这台机器（除非你选了云端后端）</div>
+</div>
+<script>
+let SEL = null, KINDS = [];
+
+async function j(u, o){ const r = await fetch(u, o); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+
+function renderCards(list){
+  const box = document.getElementById('cards');
+  box.innerHTML = '';
+  const auto = document.createElement('div');
+  auto.className = 'card' + (SEL === null ? ' sel' : '');
+  auto.innerHTML = '<div class="nm">自动路由</div><div class="st on">按任务类型选</div><div class="ct">见下方类型</div>';
+  auto.onclick = () => { SEL = null; renderCards(list); };
+  box.appendChild(auto);
+
+  for(const a of list){
+    const d = document.createElement('div');
+    d.className = 'card' + (SEL === a.name ? ' sel' : '') + (a.available ? '' : ' off');
+    d.innerHTML = `<div class="nm">${a.name}</div>` +
+      `<div class="st ${a.available ? 'on' : 'no'}">${a.available ? '可用' : '不可用'}</div>` +
+      `<div class="ct">$${a.unit_cost_usd.toFixed(3)} / 次</div>` +
+      (a.available ? '' : `<div class="ct">${a.why}</div>`);
+    if(a.available) d.onclick = () => { SEL = a.name; renderCards(list); };
+    box.appendChild(d);
+  }
+}
+
+async function loadBackends(){
+  const d = await j('/api/backends');
+  KINDS = d.kinds;
+  const sel = document.getElementById('kind');
+  sel.innerHTML = '<option value="general">general（自动）</option>';
+  for(const k of d.kinds) if(k !== 'general'){
+    const o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o);
+  }
+  renderCards(d.backends);
+}
+
+async function loadHist(){
+  const rows = await j('/api/history?limit=12');
+  const box = document.getElementById('hist');
+  box.innerHTML = rows.length ? '' : '<div class="h"><span class="t">还没有记录</span></div>';
+  for(const r of rows){
+    const d = document.createElement('div');
+    d.className = 'h';
+    d.innerHTML = `<span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span>` +
+      `<span class="a">${r.agent || '-'}</span>` +
+      `<span class="t">${(r.prompt || '').replace(/</g,'&lt;').slice(0, 70)}</span>` +
+      `<span class="a">${r.latency_ms}ms</span>`;
+    d.onclick = () => show(r);
+    box.appendChild(d);
+  }
+}
+
+function show(r){
+  document.getElementById('out').classList.add('show');
+  document.getElementById('meta').innerHTML =
+    `<span>后端 <b>${r.agent || '失败'}</b></span><span>类型 ${r.kind}</span>` +
+    `<span>${r.latency_ms} ms</span><span>$${(r.cost_usd||0).toFixed(4)}</span>` +
+    `<span>${r.usage ? r.usage.in + '/' + r.usage.out + ' tok' : ''}</span>`;
+  document.getElementById('text').textContent = r.text || '(无输出)';
+}
+
+async function send(){
+  const p = document.getElementById('p').value.trim();
+  if(!p) return;
+  const btn = document.getElementById('go');
+  const err = document.getElementById('err');
+  btn.disabled = true; btn.textContent = '运行中…'; err.textContent = '';
+  try{
+    const r = await j('/api/run', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({prompt:p, to:SEL, kind:document.getElementById('kind').value})
+    });
+    show(r);
+    if(r.attempts && r.attempts.length)
+      err.textContent = r.attempts.map(a => `${a.agent}: ${a.skipped || a.error}`).join(' | ');
+    loadHist();
+  }catch(e){ err.textContent = String(e); }
+  btn.disabled = false; btn.textContent = '发送';
+}
+
+document.getElementById('go').onclick = send;
+document.getElementById('p').addEventListener('keydown', e => {
+  if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send();
+});
+loadBackends().then(loadHist).catch(e => document.getElementById('err').textContent = String(e));
+</script></body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    registry = None
+    recorder = None
+    home: Path = Path(".")
+
+    def log_message(self, *_args) -> None:  # 别把访问日志打到终端里
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def do_GET(self) -> None:
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            self._send(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
+            return
+        if path == "/api/backends":
+            backends = []
+            for a in self.registry.all():
+                ok, why = a.available()
+                backends.append({
+                    "name": a.name,
+                    "available": ok,
+                    "why": why,
+                    "unit_cost_usd": a.unit_cost_usd,
+                    "capabilities": sorted(a.capabilities),
+                })
+            self._json({"backends": backends, "kinds": list(ROUTES)})
+            return
+        if path == "/api/history":
+            idx = Path(self.recorder.index)
+            rows = []
+            if idx.exists():
+                for line in idx.read_text(encoding="utf-8").splitlines()[-40:]:
+                    line = line.strip()
+                    if line:
+                        try:
+                            rows.append(json.loads(line))
+                        except json.JSONDecodeError:
+                            pass
+            rows = list(reversed(rows))[:12]
+            self._json(rows)
+            return
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self) -> None:
+        if self.path.split("?")[0] != "/api/run":
+            self._json({"error": "not found"}, 404)
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(n) or b"{}")
+        except Exception as e:
+            self._json({"error": f"bad request: {e}"}, 400)
+            return
+
+        prompt = (payload.get("prompt") or "").strip()
+        if not prompt:
+            self._json({"error": "prompt 为空"}, 400)
+            return
+
+        to = payload.get("to")
+        task = Task(prompt=prompt, kind=payload.get("kind") or "general")
+        # 敏感任务：界面上的"强制指定"也要让路给路由，只可能落到本地
+        from .core.router import classify
+        if to and classify(task) == "sensitive" and to != "ollama":
+            to = None
+
+        rec = dispatch(task, self.registry, self.recorder, force=to, policy="web")
+        self._json(rec)
+
+
+def _port_busy(host: str, port: int) -> bool:
+    """能连上就说明有人已经在用了。"""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex((host, port)) == 0
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765,
+          home: Path = Path("."), open_browser: bool = True) -> None:
+    from .cli import build_registry
+
+    registry = build_registry()
+    recorder = Recorder(home / "runs")
+
+    Handler.registry = registry
+    Handler.recorder = recorder
+    Handler.home = home
+
+    # 端口可能被上一次没关的窗口占着。自动往后找一个空的，否则双击会闪退。
+    #
+    # 注意不能用"试着 bind，失败就换"：HTTPServer 默认带 SO_REUSEADDR，
+    # 而 Windows 上它允许重复绑定同一个端口——bind 会"成功"，但请求发不到你。
+    # 所以先主动探测：能连通 = 有人在服务，直接跳过。
+    httpd = None
+    for p in range(port, port + 10):
+        if _port_busy(host, p):
+            continue
+        try:
+            httpd = ThreadingHTTPServer((host, p), Handler)
+            port = p
+            break
+        except OSError:
+            continue
+    if httpd is None:
+        print(f"{host}:{port}~{port + 9} 全被占用，换一个端口吧：triage serve --port 9000")
+        return
+
+    url = f"http://{host}:{port}"
+    print(f"triage 工作台已启动: {url}")
+    print("按 Ctrl+C 停止")
+    if open_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+        httpd.shutdown()

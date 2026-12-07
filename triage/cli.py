@@ -157,6 +157,14 @@ def _attempt_printer(name: str, msg: str) -> None:
         print(f"  · 跳过 {name}：{msg[5:]}", file=sys.stderr, flush=True)
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from .web import serve
+
+    serve(host=args.host, port=args.port, home=args.home,
+          open_browser=not args.no_browser)
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     reg = build_registry()
     task = Task(
@@ -222,6 +230,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor", help="检查每个后端能不能用").set_defaults(func=cmd_doctor)
     sub.add_parser("kinds", help="查看任务类型与路由表").set_defaults(func=cmd_kinds)
     sub.add_parser("report", help="生成静态 HTML 看板").set_defaults(func=cmd_report)
+
+    s = sub.add_parser("serve", help="启动本地可视化工作台")
+    s.add_argument("--host", default="127.0.0.1", help="监听地址，默认只本机")
+    s.add_argument("--port", type=int, default=8765, help="端口")
+    s.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
+    s.set_defaults(func=cmd_serve)
 
     c = sub.add_parser("chat", help="交互模式：进去只管问")
     c.add_argument("--kind", default="general", help="默认任务类型")
