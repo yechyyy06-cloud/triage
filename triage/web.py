@@ -109,6 +109,18 @@ button.go:disabled{opacity:.5;cursor:wait}
   cursor:pointer;color:var(--dim);font-size:13px}
 .filebtn:hover{background:var(--panel2);color:var(--fg)}
 .err{color:var(--bad);font-size:13px;margin-top:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:10px;margin-bottom:14px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  padding:12px 14px}
+.stat .k{color:var(--dim);font-size:11px;margin-bottom:4px}
+.stat .v{font-size:21px;font-weight:600;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;background:var(--panel);
+  border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:12.5px}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;background:#12171e;font-size:11px}
+tr:last-child td{border-bottom:none}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .foot{color:var(--dim);font-size:12px;margin-top:36px;text-align:center}
 </style></head><body><div class="wrap">
 <header><h1>triage</h1><span class="dot"></span></header>
@@ -134,6 +146,10 @@ button.go:disabled{opacity:.5;cursor:wait}
   <div class="meta" id="meta"></div>
   <pre id="text"></pre>
 </div>
+
+<h2>用量</h2>
+<div class="stats" id="stats"></div>
+<div id="utable"></div>
 
 <h2>最近</h2>
 <div class="hist" id="hist"></div>
@@ -215,6 +231,28 @@ async function loadBackends(){
   renderCards(d.backends);
 }
 
+function fmtTok(n){
+  if(n >= 1000000) return (n/1000000).toFixed(2) + 'M';
+  if(n >= 10000) return (n/1000).toFixed(1) + 'k';
+  return String(n);
+}
+
+async function loadUsage(){
+  const u = await j('/api/usage');
+  document.getElementById('stats').innerHTML =
+    `<div class="stat"><div class="k">今日调用</div><div class="v">${u.today.n}</div></div>` +
+    `<div class="stat"><div class="k">今日输出 token</div><div class="v">${fmtTok(u.today.tout)}</div></div>` +
+    `<div class="stat"><div class="k">累计调用</div><div class="v">${u.total.n}</div></div>` +
+    `<div class="stat"><div class="k">累计输出 token</div><div class="v">${fmtTok(u.total.tout)}</div></div>` +
+    (u.total.failed ? `<div class="stat"><div class="k">失败（无 agent）</div><div class="v" style="color:var(--dim)">${u.total.failed}</div></div>` : '');
+  const rows = u.by_agent.map(a =>
+    `<tr><td>${a.name}</td><td class="n">${a.n}</td><td class="n">${a.ok}</td>` +
+    `<td class="n">${fmtTok(a.tin)}</td><td class="n">${fmtTok(a.tout)}</td></tr>`).join('');
+  document.getElementById('utable').innerHTML =
+    '<table><thead><tr><th>后端</th><th class="n">次数</th><th class="n">成功</th>' +
+    '<th class="n">输入</th><th class="n">输出</th></tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
 async function loadHist(){
   const rows = await j('/api/history?limit=12');
   const box = document.getElementById('hist');
@@ -256,6 +294,7 @@ async function send(){
       err.textContent = r.attempts.map(a => `${a.agent}: ${a.skipped || a.error}`).join(' | ');
     IMGS = []; renderImgs();
     loadHist();
+    loadUsage();
   }catch(e){ err.textContent = String(e); }
   btn.disabled = false; btn.textContent = '发送';
 }
@@ -271,7 +310,8 @@ document.getElementById('quit').onclick = async e => {
 document.getElementById('p').addEventListener('keydown', e => {
   if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send();
 });
-loadBackends().then(loadHist).catch(e => document.getElementById('err').textContent = String(e));
+loadBackends().then(() => { loadHist(); loadUsage(); })
+  .catch(e => document.getElementById('err').textContent = String(e));
 </script></body></html>"""
 
 
@@ -326,6 +366,10 @@ class Handler(BaseHTTPRequestHandler):
             rows = list(reversed(rows))[:12]
             self._json(rows)
             return
+
+        if path == "/api/usage":
+            self._json(_usage(self.recorder.index))
+            return
         self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
@@ -375,6 +419,59 @@ class Handler(BaseHTTPRequestHandler):
 
         rec = dispatch(task, self.registry, self.recorder, force=to, policy="web")
         self._json(rec)
+
+def _usage(index_path) -> dict:
+    """把记录汇总成用量面板要的形状。和 CLI 的 triage usage 口径一致。"""
+    import datetime as _dt
+
+    idx = Path(index_path)
+    rows: list[dict] = []
+    if idx.exists():
+        for line in idx.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+
+    def agg(rs: list[dict]) -> dict:
+        return {
+            "n": len(rs),
+            "ok": sum(1 for r in rs if r.get("ok")),
+            "tin": sum((r.get("usage") or {}).get("in", 0) for r in rs),
+            "tout": sum((r.get("usage") or {}).get("out", 0) for r in rs),
+        }
+
+    by_agent: dict[str, list[dict]] = {}
+    for r in rows:
+        name = r.get("agent")
+        if not name:      # 全失败的记录没有 agent，不占一个后端名额
+            continue
+        by_agent.setdefault(name, []).append(r)
+
+    by_day: dict[str, list[dict]] = {}
+    for r in rows:
+        by_day.setdefault((r.get("started_at") or "")[:10] or "-", []).append(r)
+
+    today = _dt.date.today().isoformat()
+    total = agg(rows)
+    total["failed"] = sum(1 for r in rows if not r.get("agent"))
+
+    return {
+        "total": total,
+        "today": agg(by_day.get(today, [])),
+        "by_agent": [
+            {"name": k, **agg(v)}
+            for k, v in sorted(by_agent.items(), key=lambda kv: -len(kv[1]))
+        ],
+        "by_day": [
+            {"day": k, **agg(v)}
+            for k, v in sorted(by_day.items())[-7:]
+        ],
+    }
+
 
 def _browser_running() -> bool:
     """粗查一下有没有浏览器进程。用 tasklist，避免引入 psutil。"""
