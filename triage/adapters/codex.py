@@ -6,12 +6,29 @@
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 from ..core.adapter import AdapterUnavailable
 from ..core.types import Handoff, RunResult
+
+
+def _has_login() -> bool:
+    """Codex 的登录凭证在 ~/.codex/auth.json。文件不存在 = 没登录。"""
+    if os.getenv("OPENAI_API_KEY"):
+        return True
+    auth = Path.home() / ".codex" / "auth.json"
+    if not auth.exists() or auth.stat().st_size == 0:
+        return False
+    try:
+        data = json.loads(auth.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return True  # 有内容但解析不了，保守认为已登录，让 run() 去报具体错
+    return bool(data)
 
 
 class CodexAdapter:
@@ -23,6 +40,8 @@ class CodexAdapter:
         exe = shutil.which("codex")
         if not exe:
             return False, "找不到 codex 命令（没装或不在 PATH 上）"
+        if not _has_login():
+            return False, "命令在，但没登录（先运行一次 codex 完成登录）"
         return True, exe
 
     def run(self, handoff: Handoff, timeout_s: int) -> RunResult:
