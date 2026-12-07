@@ -5,7 +5,7 @@ description = "按任务类型把活派给合适的 AI 后端，省钱、可追�
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "yechangy" }]
+authors = [{ name = "yechyyy06-cloud" }]
 dependencies = []
 
 [project.optional-dependencies]
