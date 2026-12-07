@@ -39,15 +39,20 @@ triage serve
 
 桌面快捷方式：双击 `bin/triage-web.cmd`（或自己建个 .lnk 指向它）。
 
-想要「双击就开、没有黑窗口」，把快捷方式指向 `pythonw.exe`：
+启动器做的事：**后台**起服务 → 等 4 秒 → 用 `start` 打开浏览器。
+
+为什么不在 Python 里直接 `webbrowser.open()`：
+本项目实际遇到的情况是，Windows 上由 Python 子进程启动 Edge 会以退出码 21 立刻退出，
+而由 cmd/资源管理器通过 ShellExecute 启动则正常。所以把「开浏览器」这一步交给 cmd，
+它不只是多一层壳，是绕开了一个真实存在的系统差异。
+
+想要完全静默（连最小化窗口都不要），把 .lnk 的 Target 改成：
 
 ```
-目标：<项目>\.venv\Scripts\pythonw.exe
-参数：-m triage.cli serve
-起始位置：<项目根目录>
+<项目>\.venv\Scripts\pythonw.exe     参数：-m triage.cli serve
 ```
 
-`pythonw` 不带控制台，所以不会闪黑窗口。想停就在网页底部点「退出工作台」。
+但那样就没法自动开浏览器了（原因同上），需要手动访问地址。
 
 **设计约束**：界面只调用 `dispatch()`，不自己写业务逻辑。
 所有能力都必须先在 CLI 里存在，UI 只是一层壳。否则会出现
