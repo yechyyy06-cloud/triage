@@ -1,3 +1,4 @@
+<img width="1264" height="637" alt="image" src="https://github.com/user-attachments/assets/bbd4db09-57fe-44e7-a4cf-ca4ff5a70b42" />
 # triage
 
 > 按任务类型把活派给合适的 AI 后端：便宜的做粗活，贵的做细活，全过程可追溯。
