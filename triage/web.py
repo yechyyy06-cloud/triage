@@ -124,7 +124,8 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(targets, list):
             targets = [t for t in targets if isinstance(t, str)] or None
 
-        task = Task(prompt=prompt, kind=payload.get("kind") or "general",
+        task = Task(prompt=_prompt_with_docs(payload, prompt),
+                    kind=payload.get("kind") or "general",
                     images=images, thinking=_thinking_of(payload))
         job_id = uuid.uuid4().hex[:12]
         with Handler.jobs_lock:
@@ -203,7 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         to = payload.get("to")
-        task = Task(prompt=prompt, kind=payload.get("kind") or "general",
+        task = Task(prompt=_prompt_with_docs(payload, prompt),
+                    kind=payload.get("kind") or "general",
                     images=images, thinking=_thinking_of(payload))
         # 敏感任务：界面上的"强制指定"也要让路给路由，只可能落到本地
         from .core.router import classify
@@ -212,6 +214,38 @@ class Handler(BaseHTTPRequestHandler):
 
         rec = dispatch(task, self.registry, self.recorder, force=to, policy="web")
         self._json(rec)
+
+def _prompt_with_docs(payload: dict, prompt: str) -> str:
+    """把网页上传的附件（base64）抽成文字拼进 prompt。
+
+    浏览器不能直接把 PDF 变成文字，所以传字节上来，服务端解析。
+    """
+    import base64 as _b64
+
+    docs = payload.get("documents") or []
+    uploads: list[tuple[str, bytes]] = []
+    for d in docs[:3]:
+        if not isinstance(d, dict):
+            continue
+        name = str(d.get("name") or "附件")
+        data = str(d.get("data") or "")
+        if "base64," not in data:
+            continue
+        try:
+            uploads.append((name, _b64.b64decode(data.split("base64,", 1)[1])))
+        except Exception:
+            continue
+
+    if not uploads:
+        return prompt
+
+    from .core.documents import build_prompt_from_uploads
+
+    try:
+        return build_prompt_from_uploads(prompt, uploads)
+    except Exception as e:
+        return f"{prompt}\n\n（附件读取失败：{e}）"
+
 
 def _thinking_of(payload: dict) -> bool | None:
     """界面上的「深度思考」开关 → Task.thinking。

@@ -124,6 +124,27 @@ triage panel "解释这个概念" --to doubao --to gemini       # 指定几个
 
 实测：mock 0.7 秒先出，doubao 2.8 秒后出，两者互不等待。
 
+## 附件（PDF / 文本）
+
+```bash
+triage run "总结这篇论文的方法" --file 论文.pdf
+triage run "这个报错什么意思" --file error.log
+```
+
+工作台上点 **「添加附件」**，选 PDF 或文本文件，最多 3 个。
+
+**支持**：`.pdf`（抽取文字，带页码标记）、`.txt .md .py .json .csv .log .yaml .toml` 等文本类。
+
+**不支持**：扫描件 PDF（没有文字层，需要 OCR）、Word / Excel / PPT。
+
+实现要点：
+
+- 模型没有硬盘，所以附件必须先抽成文字拼进 prompt。
+  `Task.files` 里存路径对"派给另一个 agent"有意义，对它没意义。
+- 单文件上限 6 万字，总量 12 万字，超了截断并注明——否则一篇长文能烧掉整份额度。
+- 读不了的附件不会让请求失败，会跳过并在 prompt 末尾注明原因。
+- PDF 用的是 `pypdf`（唯一的额外依赖）。
+
 ## 它怎么选后端
 
 | 任务类型 | 判定依据 | 候选顺序 |

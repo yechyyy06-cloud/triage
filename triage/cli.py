@@ -302,8 +302,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"图片太大: {e}", file=sys.stderr)
             return 2
 
+    # --file 不只是给路由猜类型用的：内容要真的读出来塞进 prompt，
+    # 否则模型看到的是一个它根本打不开的路径。
+    from .core.documents import build_prompt
+
+    prompt_text = build_prompt(args.prompt, args.file or [])
+
     task = Task(
-        prompt=args.prompt,
+        prompt=prompt_text,
         kind=args.kind,
         tags=args.tag or [],
         files=args.file or [],
@@ -397,7 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("prompt", help="要做的事，一句话")
     r.add_argument("--kind", default="general", help="任务类型（见 triage kinds）")
     r.add_argument("--tag", action="append", help="标签，可重复：--tag edit --tag zh")
-    r.add_argument("--file", action="append", help="相关文件路径，可重复")
+    r.add_argument("--file", action="append",
+                   help="附件路径，可重复（PDF/文本，内容会读出来发给模型）")
     r.add_argument("--image", action="append", help="图片路径，可重复（豆包/Gemini 支持看图）")
     r.add_argument("--thinking", action="store_true",
                    help="对这条任务开启深度思考（默认跟随后端设置）")

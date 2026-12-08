@@ -93,6 +93,14 @@ textarea{width:100%;min-height:44px;max-height:180px;resize:none;border:none;
 .go{width:34px;height:34px;border-radius:50%;border:none;cursor:pointer;
   background:var(--accent);color:#fff;font-size:16px;line-height:1}
 .go:disabled{opacity:.45;cursor:wait}
+.docs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.docs:empty{display:none}
+.doc{display:flex;gap:7px;align-items:center;background:#fff;
+  border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:12px;
+  color:var(--dim);max-width:280px}
+.doc b{color:var(--fg);font-weight:500;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.doc span{cursor:pointer;color:#b3aea4;flex:0 0 auto}
 .hint{font-size:11.5px;color:#b3aea4;margin-top:6px}
 
 /* ---------- 右侧统计抽屉 ---------- */
@@ -135,12 +143,15 @@ textarea{width:100%;min-height:44px;max-height:180px;resize:none;border:none;
     </div>
     <div class="feed" id="feed"></div>
     <div class="compose">
+      <div class="docs" id="docs"></div>
       <div class="imgs" id="imgs"></div>
       <div class="box">
         <textarea id="p" placeholder="发消息给 全部后端…（Ctrl+V 可粘贴截图，Ctrl+Enter 发送）"></textarea>
         <div class="bar">
           <span class="chip" id="pick">选择图片</span>
           <input type="file" id="f" accept="image/*" multiple hidden>
+          <span class="chip" id="pickDoc">添加附件</span>
+          <input type="file" id="fd" accept=".pdf,.txt,.md,.csv,.json,.log,.py,.yaml,.yml,.toml" multiple hidden>
           <label class="chip" id="thinkChip"><input type="checkbox" id="think"
             style="margin-right:5px;vertical-align:-1px">深度思考</label>
           <span class="spacer"></span>
@@ -366,6 +377,43 @@ document.getElementById('statsBtn').onclick = async () => {
 document.getElementById('drawerClose').onclick = () =>
   document.getElementById('drawer').classList.remove('open');
 
+/* ---------- 附件 ---------- */
+let DOCS = [];
+
+function renderDocs(){
+  const box = document.getElementById('docs');
+  box.innerHTML = '';
+  DOCS.forEach((d, i) => {
+    const el = document.createElement('div');
+    el.className = 'doc';
+    const size = d.size > 1048576
+      ? (d.size/1048576).toFixed(1) + ' MB'
+      : Math.max(1, Math.round(d.size/1024)) + ' KB';
+    el.innerHTML = `<b>${esc(d.name)}</b><i style="font-style:normal">${size}</i>`;
+    const x = document.createElement('span'); x.textContent = '×';
+    x.onclick = () => { DOCS.splice(i,1); renderDocs(); };
+    el.appendChild(x);
+    box.appendChild(el);
+  });
+}
+
+function addDoc(file){
+  if(!file) return;
+  if(DOCS.length >= 3){ document.getElementById('hint').textContent = '最多 3 个附件'; return; }
+  const r = new FileReader();
+  r.onload = () => {
+    DOCS.push({name:file.name, size:file.size, data:r.result});
+    renderDocs();
+  };
+  r.readAsDataURL(file);
+}
+
+document.getElementById('pickDoc').onclick = () => document.getElementById('fd').click();
+document.getElementById('fd').addEventListener('change', e => {
+  [...e.target.files].forEach(addDoc);
+  e.target.value = '';
+});
+
 /* ---------- 发送 ---------- */
 function setBusy(b){
   BUSY = b;
@@ -374,10 +422,11 @@ function setBusy(b){
   btn.textContent = b ? '…' : '↑';
 }
 
-async function sendSingle(p, imgs){
+async function sendSingle(p, imgs, docs){
   const r = await j('/api/run', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({prompt:p, to:SEL, kind:'general', images:imgs,
+                          documents:docs,
                           thinking:document.getElementById('think').checked})
   });
   const feed = document.getElementById('feed');
@@ -385,7 +434,7 @@ async function sendSingle(p, imgs){
   feed.scrollTop = feed.scrollHeight;
 }
 
-async function sendAll(p, imgs){
+async function sendAll(p, imgs, docs){
   const feed = document.getElementById('feed');
   feed.insertAdjacentHTML('beforeend', bubbleMe(p) +
     '<div class="sys" id="waiting">已发给所有后端，等待回答…</div>');
@@ -394,6 +443,7 @@ async function sendAll(p, imgs){
   const {job_id} = await j('/api/fanout', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({prompt:p, kind:'general', images:imgs,
+                          documents:docs,
                           thinking:document.getElementById('think').checked})
   });
 
@@ -424,14 +474,16 @@ async function send(){
 
   // 先把输入框清空，让用户能马上打下一条；失败时再还原
   const imgs = IMGS.slice();
+  const docs = DOCS.map(d => ({name: d.name, data: d.data}));
   el.value = '';
   IMGS = []; renderImgs();
+  DOCS = []; renderDocs();
 
   const hint = document.getElementById('hint');
   hint.textContent = '';
   setBusy(true);
   try{
-    if(SEL) await sendSingle(p, imgs); else await sendAll(p, imgs);
+    if(SEL) await sendSingle(p, imgs, docs); else await sendAll(p, imgs, docs);
   }catch(e){
     el.value = p;
     hint.innerHTML = '<span class="err">' + esc(String(e)) + '</span>';

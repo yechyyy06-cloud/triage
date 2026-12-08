@@ -10,6 +10,7 @@ dependencies = []
 
 [project.optional-dependencies]
 llm = ["openai>=1.40"]
+docs = ["pypdf>=5.0"]
 
 [project.scripts]
 triage = "triage.cli:main"
