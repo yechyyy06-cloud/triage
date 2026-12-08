@@ -1,16 +1,22 @@
 @echo off
-rem Push to GitHub. Git ignores the Windows system proxy, so a running VPN
-rem does not help git unless the proxy is passed explicitly. Try the local
-rem proxy first, then fall back to a direct connection.
-rem Keep this file ASCII-only: cmd reads it as GBK and non-ASCII breaks parsing.
+rem Push to GitHub. Git does not read the Windows system proxy, so a running
+rem VPN does not help git unless the proxy is passed explicitly.
+rem The proxy port changes when the VPN client switches modes, so read it from
+rem the registry instead of hardcoding.
+rem Keep this file ASCII-only: cmd reads it as GBK.
 cd /d "%~dp0.."
 
-echo [1/2] trying local proxy 127.0.0.1:7890 ...
-git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 push origin %*
-if not errorlevel 1 goto done
+set PROXY=
+for /f "tokens=2,*" %%a in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer 2^>nul ^| findstr /i "ProxyServer"') do set PROXY=%%b
 
-echo.
-echo [2/2] proxy failed, trying direct ...
+if defined PROXY (
+  echo [1/2] trying system proxy %PROXY% ...
+  git -c http.proxy=http://%PROXY% -c https.proxy=http://%PROXY% push origin %*
+  if not errorlevel 1 goto done
+  echo.
+)
+
+echo [2/2] trying direct ...
 git push origin %*
 if errorlevel 1 (
   echo.
