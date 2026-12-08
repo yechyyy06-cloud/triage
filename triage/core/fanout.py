@@ -71,7 +71,12 @@ def run_many(
         # 强制打到指定后端，不走路由
         from .runner import dispatch
 
-        return dispatch(sub, registry, recorder, force=name, policy=policy)
+        rec = dispatch(sub, registry, recorder, force=name, policy=policy)
+        # dispatch 在"全部失败"时返回的 record 没有 agent 字段。
+        # 广播里必须补上，否则界面只显示一个 "?"，用户不知道是哪家挂了。
+        if not rec.get("agent"):
+            rec["agent"] = name
+        return rec
 
     results: list[dict] = []
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, max(1, len(names)))) as pool:
